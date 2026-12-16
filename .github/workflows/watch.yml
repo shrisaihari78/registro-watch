@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: write
 # Runs queue one behind another, so the bot is listening almost continuously and never twice at once.
 concurrency:
   group: watch
@@ -15,6 +16,12 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+      # GitHub's 5-minute cron is unreliable on new repos, so each run queues the next one immediately.
+      # It starts the moment this one ends, so the bot keeps listening; the cron stays as a backup.
+      - name: Queue the next run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run watch.yml -R "$GITHUB_REPOSITORY"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
