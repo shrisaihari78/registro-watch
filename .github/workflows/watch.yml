@@ -1,0 +1,39 @@
+name: watch-registro
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+# Runs queue one behind another, so the bot is listening almost continuously and never twice at once.
+concurrency:
+  group: watch
+  cancel-in-progress: false
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: sudo apt-get install -y -qq fonts-dejavu-core >/dev/null || true
+      - name: Listen and check Registro
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHECK_INTERVAL_MIN: "4"
+          DB_PATH: ${{ runner.temp }}/registro.db
+        run: python -m registro_notify ghrun
+      # GitHub switches off scheduled workflows after 60 days without repo activity: make some monthly.
+      - name: Keep schedule alive
+        run: |
+          if [ "$(date +%d)" = "01" ] && [ "$(date +%H)" = "00" ]; then
+            git config user.name "keepalive"; git config user.email "keepalive@users.noreply.github.com"
+            git commit --allow-empty -m "keepalive $(date +%F)" && git push
+          fi
