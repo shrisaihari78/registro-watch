@@ -13,6 +13,11 @@ def main() -> None:
     elif cmd == "ghrun":
         from .ghrun import run
         run()
+    elif cmd == "nlutest":
+        from datetime import date
+        from . import nlu
+        r = nlu.interpret("I wasn't in marketing yesterday", ["Marketing"], date.today())
+        print("nlu provider:", nlu._provider(), "->", r)
     elif cmd == "seed":
         from .ghrun import seed
         seed(sys.argv[2])

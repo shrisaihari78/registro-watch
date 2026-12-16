@@ -1,4 +1,4 @@
-"""Understand ordinary sentences by turning them into one of the bot's own commands (Gemini free tier).
+"""Understand ordinary sentences by turning them into one of the bot's own commands (GitHub Models, free; or Gemini if a key is set).
 
 Only the person's message, their OWN course names and today's date are sent. The model can only choose from a fixed
 list of harmless commands, which are then run for that same person, so it can never reach anyone else's data.
@@ -33,11 +33,30 @@ Never invent a course that is not in the list. "reply" may be empty when command
 Student's message: {text}"""
 
 
+GH_MODEL = os.environ.get("GH_MODEL", "openai/gpt-4.1-mini")
+
+
+def _provider() -> Optional[str]:
+    if os.environ.get("GEMINI_API_KEY"):
+        return "gemini"
+    if os.environ.get("GITHUB_TOKEN") and os.environ.get("GITHUB_ACTIONS"):      # GitHub Models: free, no extra key
+        return "github"
+    return None
+
+
 def enabled() -> bool:
-    return bool(os.environ.get("GEMINI_API_KEY"))
+    return _provider() is not None
 
 
 def _ask(prompt: str) -> Optional[str]:
+    if _provider() == "github":
+        r = httpx.post("https://models.github.ai/inference/chat/completions",
+                       headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                                "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"},
+                       json={"model": GH_MODEL, "temperature": 0, "response_format": {"type": "json_object"},
+                             "messages": [{"role": "user", "content": prompt}]}, timeout=25)
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"]
     r = httpx.post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
         headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
