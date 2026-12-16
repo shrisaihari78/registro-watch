@@ -116,3 +116,14 @@ def is_bare_intent(text: str) -> bool:
     rest = [t for t in _tokens(INTENT.sub(" ", text.lower())) if t not in STOP and t not in MONTHS
             and not t.isdigit() and not re.fullmatch(r"\d+(st|nd|rd|th)", t)]
     return not rest
+
+
+_DAYWORD = re.compile(r"\b(yesterday|day before yesterday|today|\d{4}-\d{2}-\d{2}|"
+                      r"(mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?|"
+                      r"\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|"
+                      r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?)\b", re.I)
+
+
+def explicit_day(text: str, today: date) -> Optional[date]:
+    """The date a message names ('last friday', '10 dec', '2026-12-09', 'yesterday'), or None if it names none."""
+    return parse_day(text, today) if _DAYWORD.search(text) else None

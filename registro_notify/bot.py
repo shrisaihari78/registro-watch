@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 from . import checkin as ci, config, deliver, leaves as lv
 from .checker import check_user, today
 from .registro import LoginFailed, RegistroClient, TwoFactorRequired, _course_for
+from . import nlu
 from .store import Store
 from .telegram import Telegram
 
@@ -28,7 +29,8 @@ HELP = (
     "<b>TAPMI timetable bot</b>\n"
     "Type <b>missed</b> to log a class you missed. You'll pick the class, then <i>personal leave</i> or <i>condonation</i>.\n"
     "/leave – leaves you've taken\n"
-    "/condonation – your condonations"
+    "/condonation – your condonations\n"
+    "Type <b>edit</b> to change attendance for an earlier day"
 )
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
@@ -177,6 +179,8 @@ class Bot:
         elif word in ("forget me", "delete me", "delete my data"):
             s.delete_user(chat_id)
             tg.send(chat_id, "Deleted your stored login and all your data.")
+        elif nlu.is_edit(text):
+            self.start_edit(chat_id, text)
         elif self._rule_command(chat_id, text):
             pass
         elif lv.has_leave_intent(text):
@@ -433,6 +437,12 @@ class Bot:
                 self.checkin_choose(chat_id, mid, int(p[1]), p[2])
             elif p[0] == "CT" and len(p) == 4:                       # check-in: apply personal / condonation / clear
                 toast = self.checkin_apply(chat_id, mid, int(p[1]), p[2], p[3])
+            elif p[0] == "ED" and len(p) == 2:                       # attendance editor: open one earlier day
+                self.tg.clear_buttons(chat_id, mid)
+                self.open_edit(chat_id, date.fromisoformat(p[1]))
+            elif p[0] == "EP" and len(p) == 1:
+                self.tg.clear_buttons(chat_id, mid)
+                self.edit_picker(chat_id)
             elif p[0] == "CB" and len(p) == 2:
                 self.tg.set_buttons(chat_id, mid, self._checkin_buttons(chat_id, p[1]))
             elif p[0] == "CD" and len(p) == 2:
@@ -465,6 +475,8 @@ class Bot:
                 tag = f"  ({info[name]['used']}/{info[name]['allowed']})"
             mark = "" if not cnt else ("PERSONAL · " if kind == "personal" else "CONDONATION · ")
             rows.append([(f"{mark}{deliver_time(sess[0].start)} · {short}{tag}", f"C|{i}|{day}")])
+        if date.fromisoformat(day) < today():
+            rows.append([("Pick another day", "EP")])
         rows.append([("Done", f"CD|{day}")])
         return rows
 
@@ -484,6 +496,44 @@ class Bot:
                          "Anything you don't tap counts as attended. Press Done when you're finished.",
                 self._checkin_buttons(chat_id, iso))
         s.mark_checkin(chat_id, iso)
+
+    # =================================================================
+    # Attendance editor: change misses for any earlier day (same taps as the evening check-in)
+    # =================================================================
+    def start_edit(self, chat_id: int, text: str) -> None:
+        day = lv.explicit_day(text, today())
+        if day is None:
+            self.edit_picker(chat_id)
+        else:
+            self.open_edit(chat_id, day)
+
+    def edit_picker(self, chat_id: int) -> None:
+        d0, s = today(), self.store
+        first = max(config.TRACKING_START, d0 - timedelta(days=21))
+        days = [d for d in (d0 - timedelta(days=i) for i in range((d0 - first).days + 1)) if self._groups(chat_id, d.isoformat())]
+        if not days:
+            self.tg.send(chat_id, f"No classes to edit yet. Tracking starts on {config.TRACKING_START.strftime('%A, %d %b %Y')}.")
+            return
+        marked = {r["day"] for kind in ("personal", "condonation") for r in s.entries(chat_id, kind)}
+        btns = [(f"{'• ' if d.isoformat() in marked else ''}{d.strftime('%a %d %b')}", f"ED|{d.isoformat()}") for d in days[:15]]
+        rows = [btns[i:i + 3] for i in range(0, len(btns), 3)]
+        self.tg.send(chat_id, "<b>Edit attendance</b>\nWhich day? A dot marks days where you logged a miss.\n"
+                              "You can also type a date, like <i>edit 10 dec</i> or <i>edit last friday</i>.", rows)
+
+    def open_edit(self, chat_id: int, day: date) -> None:
+        iso = day.isoformat()
+        if day > today():
+            self.tg.send(chat_id, f"{_fmt_day(iso)} hasn't happened yet.")
+        elif self._blocked_before_start(chat_id, day):
+            pass
+        elif not self._groups(chat_id, iso):
+            self.tg.send(chat_id, f"No classes on {_fmt_day(iso)}.")
+            self.edit_picker(chat_id)
+        else:
+            self.tg.send(chat_id, f"<b>Edit attendance · {day.strftime('%A, %d %b')}</b>\n"
+                                  "Tap a class to change it: personal leave, condonation, or attended. "
+                                  "A change applies to all of that course's sessions that day. Press Done when finished.",
+                         self._checkin_buttons(chat_id, iso))
 
     def checkin_choose(self, chat_id: int, mid: int, idx: int, day: str) -> None:
         groups = self._groups(chat_id, day)

@@ -586,3 +586,63 @@ def test_weekday_names_resolve_to_the_most_recent_one():
     assert lv.parse_day("skipped it on monday", date(2026, 12, 16)) == date(2026, 12, 14)
     assert lv.parse_day("missed it friday", date(2026, 12, 16)) == date(2026, 12, 11)
     assert lv.parse_day("day before yesterday", date(2026, 12, 16)) == date(2026, 12, 14)
+
+
+# ---------------- editing attendance for earlier days ----------------
+EDIT_SNAP = CI_DAY + [
+    s("p1", date="2026-12-03", start="10:15", end="11:30", subject="Legal Aspects of Business"),
+    s("p2", date="2026-12-03", start="11:45", end="13:00", subject="Fundamentals of Supply Chain"),
+]                                                                         # "today" in these tests is Tue 2026-12-08
+
+
+def test_edit_shows_a_picker_of_earlier_days_with_classes(tmp_path):
+    st, b, log, say, tap, edits = _checkin_setup(tmp_path, EDIT_SNAP)
+    st.add_leave(1, "Legal Aspects of Business", "x", "2026-12-03", 1, "personal")
+    say(1, "edit")
+    text, rows = log[-1][1], log[-1][2]
+    labels = [b_[0] for r in rows for b_ in r]
+    assert "Edit attendance" in text and labels == ["Tue 08 Dec", "• Thu 03 Dec"]       # newest first; dot = has a logged miss
+    for phrase in ("change attendance", "I want to edit my attendance", "fix attendance", "attendance"):
+        say(1, phrase)
+        assert "Edit attendance" in log[-1][1], phrase
+
+
+def test_edit_a_past_day_change_personal_to_condonation_then_clear(tmp_path):
+    st, b, log, say, tap, edits = _checkin_setup(tmp_path, EDIT_SNAP)
+    st.add_leave(1, "Legal Aspects of Business", "x", "2026-12-03", 1, "personal")
+    say(1, "edit 3 dec")                                                  # a typed date opens that day directly
+    assert "Edit attendance · Thursday, 03 Dec" in log[-1][1]
+    buttons = log[-1][2]
+    assert buttons[0][0][0].startswith("PERSONAL") and ["Pick another day"] in [[r[0][0]] for r in buttons]
+    tap(1, buttons[0][0][1])                                              # open that class
+    tap(1, "CT|0|2026-12-03|c")                                           # personal -> condonation
+    assert st.day_state(1, "Legal Aspects of Business", "2026-12-03") == (1, "condonation")
+    assert st.leaves_used(1) == {} and st.leaves_used(1, "condonation") == {"Legal Aspects of Business": 1}
+    tap(1, "CT|0|2026-12-03|x")                                           # attended after all
+    assert st.entries(1, "personal") == [] and st.entries(1, "condonation") == []
+    tap(1, "CT|1|2026-12-03|p")                                           # and a miss added to another class that day
+    assert st.day_state(1, "Fundamentals of Supply Chain", "2026-12-03") == (1, "personal")
+    say(1, "edit last thursday")                                          # weekday names work too (Thu 3 Dec is the latest Thursday)
+    assert "Thursday, 03 Dec" in log[-1][1]
+
+
+def test_edit_refuses_future_days_and_days_before_tracking_start(tmp_path):
+    from registro_notify import config as _cfg
+    st, b, log, say, tap, edits = _checkin_setup(tmp_path, EDIT_SNAP)
+    say(1, "edit 2026-12-20")
+    assert "hasn't happened yet" in log[-1][1]
+    _cfg.TRACKING_START = date(2026, 12, 8)
+    try:
+        say(1, "edit 2026-12-03")
+        assert "Tracking starts on Tuesday, 08 Dec 2026" in log[-1][1]
+        tap(1, "CT|0|2026-12-03|p")                                       # a hand-made button is refused too
+        assert st.entries(1, "personal") == []
+    finally:
+        _cfg.TRACKING_START = date(2026, 12, 1)
+
+
+def test_editing_is_private_to_each_person(tmp_path):
+    st, b, log, say, tap, edits = _checkin_setup(tmp_path, EDIT_SNAP)
+    tap(2, "CT|0|2026-12-03|p")
+    assert st.entries(1, "personal") == [] and len(st.entries(2, "personal")) == 1
+    say(1, "edit"); assert "•" not in str([b_[0] for r in log[-1][2] for b_ in r])     # person 1 sees no dot from person 2's miss

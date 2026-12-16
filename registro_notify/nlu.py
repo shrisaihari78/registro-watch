@@ -51,6 +51,16 @@ def _ask(prompt: str) -> Optional[str]:
 _Q = r"(\?|\b(what|which|when|how|show|list|tell|any|do i|am i|can you|could you|give|display|check|see|view|my)\b)"
 
 
+EDIT = re.compile(r"^(edit|change|fix|correct|update|modify|review)( my)?( the)?( attendance| leaves?| absences?| misses)?( for| of| on)?\b|"
+                  r"\b(edit|change|fix|correct|update|modify)\b.*\b(attendance|absence|leave entry|past (day|leave)s?)\b|"
+                  r"\battendance\b.*\b(edit|change|fix|correct|wrong|mistake)\b|^attendance$", re.I)
+
+
+def is_edit(text: str) -> bool:
+    t = " ".join(text.lower().split())
+    return len(t) <= 120 and bool(EDIT.search(t)) and not re.search(r"\blimits?\b", t)
+
+
 def rules(text: str) -> Optional[dict]:
     """Free, offline understanding of everyday questions and chit-chat. None = not sure (fall through)."""
     t = " ".join(text.lower().split())
