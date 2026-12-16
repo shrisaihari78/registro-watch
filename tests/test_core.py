@@ -1,3 +1,4 @@
+import pytest
 import os
 from cryptography.fernet import Fernet
 os.environ["SECRET_KEY"] = Fernet.generate_key().decode()
@@ -511,8 +512,8 @@ def test_nlu_only_accepts_known_commands(monkeypatch):
     assert nlu.interpret("x", ["A"], d, ask=ok("missed Legal Aspects of Business 2026-12-15"))["command"].startswith("missed Legal")
     assert nlu.interpret("x", ["A"], d, ask=ok("forget me"))["command"] == "none"                 # destructive: never allowed
     assert nlu.interpret("x", ["A"], d, ask=ok("missed x; drop table"))["command"] == "none"      # junk shape rejected
-    assert nlu.interpret("hi", ["A"], d, ask=ok("none", "Hello!"))["reply"] == "Hello!"
-    assert nlu.interpret("hi", ["A"], d, ask=lambda p: "not json") is None
+    assert nlu.interpret("tell me a joke", ["A"], d, ask=ok("none", "Hello!"))["reply"] == "Hello!"
+    assert nlu.interpret("tell me a joke", ["A"], d, ask=lambda p: "not json") is None
 
 
 def test_normal_sentences_become_bot_commands_for_that_person_only(tmp_path, monkeypatch):
@@ -540,3 +541,48 @@ def test_without_gemini_key_unknown_text_just_shows_help(tmp_path, monkeypatch):
     st, b, log, say, tap = _bot(tmp_path)
     say(1, "hello there how are you")
     assert "personal leave" in log[-1][1]
+
+
+# ---------------- built-in understanding (no outside AI) ----------------
+@pytest.mark.parametrize("text,cmd", [
+    ("what do I have tomorrow?", "tomorrow"), ("any classes tomorrow", "tomorrow"), ("what's my schedule today", "today"),
+    ("show me the timetable for this week", "week"), ("do i have class", "today"),
+    ("how many leaves have I taken", "leaves"), ("how many leaves are left?", "leaves"), ("show my leaves", "leaves"),
+    ("list my condonations", "condonations"), ("undo the last one", "undo"), ("remove that leave", "undo"),
+    ("I want to change my limits", "limits"),
+])
+def test_rules_understand_everyday_questions(text, cmd):
+    from registro_notify import nlu
+    assert nlu.rules(text)["command"] == cmd
+
+
+@pytest.mark.parametrize("text", ["I wasn't there for marketing yesterday", "I skipped legal aspects on monday",
+                                  "I took a leave yesterday", "didn't go to finance class", "i missed marketing"])
+def test_rules_never_swallow_a_leave_report(text):
+    from registro_notify import nlu, leaves as lv
+    assert nlu.rules(text) is None and lv.has_leave_intent(text)
+
+
+def test_everyday_chat_works_end_to_end_without_any_ai(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    st, b, log, say, tap = _bot(tmp_path)
+    st.set_rule(1, 3.0, 5)
+    say(1, "hey")
+    assert "Hi!" in log[-1][1]
+    say(1, "thanks")
+    assert "welcome" in log[-1][1]
+    st.add_leave(1, "Legal Aspects of Business", "x", "2026-12-08", 1, "personal")
+    say(1, "how many leaves have I taken?")
+    assert "Leaves taken" in log[-1][1] and "Legal Aspects of Business" in log[-1][1]       # a QUESTION is not logged as a leave
+    assert len(st.entries(1, "personal")) == 1
+    say(1, "I wasn't in legal aspects yesterday")
+    assert [r[0][0] for r in log[-1][2]] == ["Mark as personal leave", "Condonation"]       # a REPORT starts the logging flow
+    say(1, "i skipped supply chain on monday")
+    assert [r[0][0] for r in log[-1][2]] == ["Mark as personal leave", "Condonation"]
+
+
+def test_weekday_names_resolve_to_the_most_recent_one():
+    from registro_notify import leaves as lv
+    assert lv.parse_day("skipped it on monday", date(2026, 12, 16)) == date(2026, 12, 14)
+    assert lv.parse_day("missed it friday", date(2026, 12, 16)) == date(2026, 12, 11)
+    assert lv.parse_day("day before yesterday", date(2026, 12, 16)) == date(2026, 12, 14)

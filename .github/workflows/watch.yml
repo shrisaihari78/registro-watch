@@ -6,7 +6,6 @@ on:
 permissions:
   contents: write
   actions: write
-  models: read
 # Runs queue one behind another, so the bot is listening almost continuously and never twice at once.
 concurrency:
   group: watch
@@ -29,12 +28,6 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: sudo apt-get install -y -qq fonts-dejavu-core >/dev/null || true
-      - name: Test the AI (informational)
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python -m registro_notify nlutest
       - name: Listen and check Registro
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

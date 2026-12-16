@@ -97,23 +97,37 @@ class Bot:
         else:
             self.tg.send(chat_id, HELP)
 
+    def _dispatch(self, chat_id: int, r: dict) -> None:
+        from . import nlu
+        cmd = r["command"]
+        if cmd == "none":
+            self.tg.send(chat_id, escape(r["reply"], quote=False) if r["reply"] else HELP)
+        elif cmd == "leaves":
+            self.send_list(chat_id, "personal")
+        elif cmd == "condonations":
+            self.send_list(chat_id, "condonation")
+        elif cmd in nlu.SIMPLE or lv.has_leave_intent(cmd):
+            self.user_text(chat_id, cmd, cmd.lower())
+        else:
+            self.tg.send(chat_id, HELP)
+
+    def _rule_command(self, chat_id: int, text: str) -> bool:
+        from . import nlu
+        r = nlu.rules(text)
+        if r is None:
+            return False
+        self._dispatch(chat_id, r)
+        return True
+
     def converse(self, chat_id: int, text: str) -> None:
-        """Ordinary sentences: let the language model map them onto one of the bot's own commands."""
+        """Whatever the fixed rules didn't catch: the optional language model, else the short help."""
         from . import nlu
         names = [c["course_name"] for c in self.store.courses(chat_id)]
         r = nlu.interpret(text, names, today())
         if r is None:
             self.tg.send(chat_id, HELP)
-        elif r["command"] == "none":
-            self.tg.send(chat_id, escape(r["reply"], quote=False) if r["reply"] else HELP)
-        elif r["command"] == "leaves":
-            self.send_list(chat_id, "personal")
-        elif r["command"] == "condonations":
-            self.send_list(chat_id, "condonation")
-        elif r["command"] in nlu.SIMPLE or lv.has_leave_intent(r["command"]):
-            self.user_text(chat_id, r["command"], r["command"].lower())
         else:
-            self.tg.send(chat_id, HELP)
+            self._dispatch(chat_id, r)
 
     def start_sheet(self, chat_id: int) -> None:
         self.store.set_pending(chat_id, "sheet")
@@ -163,6 +177,8 @@ class Bot:
         elif word in ("forget me", "delete me", "delete my data"):
             s.delete_user(chat_id)
             tg.send(chat_id, "Deleted your stored login and all your data.")
+        elif self._rule_command(chat_id, text):
+            pass
         elif lv.has_leave_intent(text):
             self.leave_from_text(chat_id, text)
         elif word in ("sheet", "google sheet", "sheets"):

@@ -6,8 +6,12 @@ from datetime import date, datetime, timedelta
 from typing import List, Optional, Tuple
 
 INTENT = re.compile(r"\b(missed|miss|absent|leave|skipped|skip|bunked|bunk|didn'?t attend|did not attend|"
-                    r"not attend(?:ed)?|couldn'?t attend|could not attend|took (?:a )?leave|off)\b", re.I)
-STOP = {"a", "an", "the", "of", "and", "to", "in", "on", "for", "my", "i", "class", "classes", "session",
+                    r"not attend(?:ed)?|couldn'?t attend|could not attend|took (?:a )?leave|off|"
+                    r"wasn'?t (?:in|at|there|present|around|able)|was not (?:in|at|there|present|around)|"
+                    r"weren'?t (?:in|at|there)|didn'?t (?:go|come|show)|did not (?:go|come|show)|not present|"
+                    r"couldn'?t make it|could not make it|no[- ]show)\b", re.I)
+STOP = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "wasn", "weren",
+        "there", "present", "around", "absent", "no", "show", "make", "able", "go", "come", "a", "an", "the", "of", "and", "to", "in", "on", "for", "my", "i", "class", "classes", "session",
         "sessions", "lecture", "lectures", "course", "today", "yesterday", "was", "were", "am", "is", "had",
         "have", "has", "from", "at", "by", "with", "didn", "t", "not", "did", "attend", "attended", "couldn",
         "could", "took", "taken", "todays", "last", "night", "morning", "evening", "one", "also", "too",
@@ -36,8 +40,15 @@ def parse_count(text: str) -> int:
 
 def parse_day(text: str, today: date) -> date:
     t = text.lower()
-    if "yesterday" in t:
+    if "day before yesterday" in t:
+        return today - timedelta(days=2)
+    if "yesterday" in t or "last night" in t:
         return today - timedelta(days=1)
+    wd = re.search(r"\b(mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\b", t)
+    if wd and not re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", t):
+        idx = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].index(wd.group(1)[:3])
+        back = (today.weekday() - idx) % 7
+        return today - timedelta(days=back)          # the most recent such weekday (today counts)
     m = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", t)
     if m:
         try:

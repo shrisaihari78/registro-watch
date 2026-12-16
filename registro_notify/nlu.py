@@ -33,30 +33,11 @@ Never invent a course that is not in the list. "reply" may be empty when command
 Student's message: {text}"""
 
 
-GH_MODEL = os.environ.get("GH_MODEL", "openai/gpt-4.1-mini")
-
-
-def _provider() -> Optional[str]:
-    if os.environ.get("GEMINI_API_KEY"):
-        return "gemini"
-    if os.environ.get("GITHUB_TOKEN") and os.environ.get("GITHUB_ACTIONS"):      # GitHub Models: free, no extra key
-        return "github"
-    return None
-
-
 def enabled() -> bool:
-    return _provider() is not None
+    return bool(os.environ.get("GEMINI_API_KEY"))
 
 
 def _ask(prompt: str) -> Optional[str]:
-    if _provider() == "github":
-        r = httpx.post("https://models.github.ai/inference/chat/completions",
-                       headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
-                                "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"},
-                       json={"model": GH_MODEL, "temperature": 0, "response_format": {"type": "json_object"},
-                             "messages": [{"role": "user", "content": prompt}]}, timeout=25)
-        r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"]
     r = httpx.post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
         headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
@@ -67,8 +48,46 @@ def _ask(prompt: str) -> Optional[str]:
     return r.json()["candidates"][0]["content"]["parts"][0]["text"]
 
 
+_Q = r"(\?|\b(what|which|when|how|show|list|tell|any|do i|am i|can you|could you|give|display|check|see|view|my)\b)"
+
+
+def rules(text: str) -> Optional[dict]:
+    """Free, offline understanding of everyday questions and chit-chat. None = not sure (fall through)."""
+    t = " ".join(text.lower().split())
+    if not t or len(t) > 200:
+        return None
+    has_q = bool(re.search(_Q, t))
+    past_miss = bool(re.search(r"\b(i|i'?ve|ive|we)\b.*\b(missed|skipped|bunked|took|was absent|wasn'?t|was not|didn'?t (attend|go|come)|did not (attend|go|come))\b", t))
+    if re.search(r"\bcondon", t) and not past_miss:
+        return {"command": "condonations", "reply": ""}
+    if re.search(r"\b(leaves?|absences?|attendance|bunks?)\b", t) and has_q and not past_miss:
+        return {"command": "leaves", "reply": ""}
+    if re.search(r"\b(undo|remove|delete|cancel|revert)\b", t) and re.search(r"\b(last|previous|latest|that|it|mistake)\b", t):
+        return {"command": "undo", "reply": ""}
+    if re.search(r"\b(change|set|update|edit|reset)\b.*\blimits?\b|\blimits?\b.*\b(change|update|wrong)\b", t):
+        return {"command": "limits", "reply": ""}
+    if re.search(r"\b(timetable|time table|schedule|classes|class|lectures?|sessions?|lessons?|free|anything|plans?)\b", t) and has_q and not past_miss \
+            or (has_q and not past_miss and re.search(r"\b(tomorrow|today|this week|next week|rest of the week)\b", t)
+                and not re.search(r"\b(leaves?|condon\w*|undo)\b", t)):
+        if "tomorrow" in t:
+            return {"command": "tomorrow", "reply": ""}
+        if re.search(r"\b(week|upcoming|next few days|coming days|rest of)\b", t):
+            return {"command": "week", "reply": ""}
+        return {"command": "today", "reply": ""}
+    if re.fullmatch(r"(hi+|hello+|hey+|hola|yo|namaste|good (morning|afternoon|evening|night))( there| bot)?[!. ]*", t):
+        return {"command": "none", "reply": "Hi! Ask me about your classes (for example \"what do I have tomorrow?\"), or tell me if you missed one."}
+    if re.fullmatch(r"(thanks?|thank you|thx|ty|cheers|ok+|okay|k|cool|great|nice|got it|perfect|awesome)( a lot| so much| bot)?[!. ]*", t):
+        return {"command": "none", "reply": "You're welcome!"}
+    if re.search(r"\b(help|what can you do|how do(es)? this work|commands)\b", t):
+        return {"command": "none", "reply": ""}
+    return None
+
+
 def interpret(text: str, course_names: List[str], today: date, ask=_ask) -> Optional[dict]:
     """-> {"command": str, "reply": str} with a validated command, or None if unavailable/unsure."""
+    r = rules(text)
+    if r is not None:
+        return r
     if not enabled() and ask is _ask:
         return None
     try:
